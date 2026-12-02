@@ -479,7 +479,7 @@ jobs:
           set +e -uo pipefail
           root="${REMOTE_ROOT#\~/}"
           stage=".aicountly-deploy/voice-${DEPLOY_ENV}/stage"
-          ssh deploy-target "rm -f $(printf '%q' "$stage/.env"); bash $(printf '%q' "$stage/bin/ops/atomic-switch.sh") --src=$(printf '%q' "$stage") --live=$(printf '%q' "${root%/}/api") --revision=$(printf '%q' "$REVISION") --check-url=$(printf '%q' "$CHECK_URL")" 2>&1 | tee "$RUNNER_TEMP/switch.out"
+          ssh deploy-target "rm -f $(printf '%q' "$stage/.env"); bash $(printf '%q' "$stage/bin/ops/atomic-switch.sh") --src=$(printf '%q' "$stage") --live=$(printf '%q' "${root%/}/api") --revision=$(printf '%q' "$REVISION") --shared=writable/ops --check-url=$(printf '%q' "$CHECK_URL")" 2>&1 | tee "$RUNNER_TEMP/switch.out"
           rc=${PIPESTATUS[0]}
           case "$rc" in
             0)  echo "- API: release ${REVISION:0:7} is live (atomic switch)" >> "$GITHUB_STEP_SUMMARY" ;;
