@@ -19,7 +19,7 @@ The host mapping is based on repository documentation and the supplied s01 confi
 
 ## Estate-wide rule and reasons
 
-- Required: `aicountly.com` and its subdomains, including beta/product pages and `*.gh.aicountly.com`; `aicountly.io`; and `ourpeople.work`. These are the agreed product, marketing and distribution surfaces whose adoption and reliability need measurement.
+- Required: `aicountly.com` and its subdomains, including beta/product pages and `*.gh.aicountly.com`; `aicountly.net`; and `ourpeople.work`. These are the agreed product, marketing and distribution surfaces whose adoption and reliability need measurement.
 - Exact-host exception: `sandbox.aicountly.com` is excluded by the owner's explicit decision. This exception does **not** exclude `*.gh.aicountly.com`.
 - Excluded domain families, including all subdomains: `aicountly.org`, `aicountly.co.in`, `carahulgupta.in`, `aicountly.in`, `shivanshispl.com`, and `sispl.org`. The owner placed these deployments outside this analytics programme.
 - Receiver exception: `analytics.aicountly.org` remains the ingestion/reporting service, not an automatically included source of staff behaviour.
