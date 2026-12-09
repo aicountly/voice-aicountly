@@ -1308,6 +1308,71 @@ T::group('25. AI runs through AI Pulse');
             $code . ' is a failure with Voice’s message "' . $message . '"');
     }
 
+    // --- A used-up allowance: buy AI credits, or wait for midnight --------------
+    // Pulse names the limit (detail.scope) and where credits are bought (detail.buy_url).
+    // Voice keeps only those two, and only a buy link on an https aicountly.com page.
+    $quota = static fn (string $message, array $detail): array => $reply(429, [
+        'status' => 0, 'code' => 'budget_exhausted', 'message' => $message, 'retryable' => false, 'detail' => $detail,
+    ]);
+    $freeUsed = 'You have used today’s free AI allowance of 1,00,000 tokens. It reloads at midnight (India time), or buy AI credits to carry on now.';
+
+    $replies = [$quota('Used.', ['scope' => 'free', 'buy_url' => 'https://manage.aicountly.com/billing?tab=credits', 'limit' => 100000, 'user' => 'alice@example.com'])];
+    $raw = (new PulseAiClient('https://pulse.test', 30.0, $transport))->text('call.summary', 'system', 'input', [], 'a-session');
+    T::same(['budget_exhausted', 'Used.', ['scope' => 'free', 'buy_url' => 'https://manage.aicountly.com/billing?tab=credits']],
+        [$raw['code'], $raw['message'], $raw['detail'] ?? null], 'a refusal keeps only detail.scope and detail.buy_url');
+    $replies = [$quota('Used.', ['limit' => 5])];
+    $raw = (new PulseAiClient('https://pulse.test', 30.0, $transport))->text('call.summary', 'system', 'input', [], 'a-session');
+    T::ok(!array_key_exists('detail', $raw), 'and no detail at all when nothing in it is safe');
+    foreach ([
+        'http'         => 'http://manage.aicountly.com/billing',
+        'other host'   => 'https://manage.example.com/billing',
+        'look-alike'   => 'https://evilaicountly.com/billing',
+        'suffix trick' => 'https://manage.aicountly.com.evil.net/billing',
+        'user:pass'    => 'https://u:p@manage.aicountly.com/billing',
+        'user only'    => 'https://u@manage.aicountly.com/billing',
+        'too long'     => 'https://manage.aicountly.com/' . str_repeat('a', 300),
+        'javascript'   => 'javascript:alert(1)//aicountly.com',
+        'not a url'    => 'manage.aicountly.com/billing',
+        'not a string' => ['https://manage.aicountly.com/billing'],
+    ] as $case => $url) {
+        T::same([], PulseAiClient::detail(['buy_url' => $url]), 'a buy_url that is ' . $case . ' is dropped');
+    }
+    T::same(['buy_url' => 'https://aicountly.com/credits'], PulseAiClient::detail(['buy_url' => 'https://aicountly.com/credits']), 'the apex host is a buy link');
+    foreach (['Free', 'free scope', 'free-1', "free\n", str_repeat('a', 33), '', 7] as $scope) {
+        T::same([], PulseAiClient::detail(['scope' => $scope]), 'scope ' . var_export($scope, true) . ' is dropped');
+    }
+    T::same(['scope' => 'balance'], PulseAiClient::detail(['scope' => 'balance']), 'a plain scope is kept');
+    T::same([[], []], [PulseAiClient::detail('free'), PulseAiClient::detail(null)], 'a detail that is not an object is nothing');
+
+    $replies = [$quota($freeUsed, ['scope' => 'free', 'buy_url' => 'https://manage.aicountly.com/billing?tab=credits&from=pulse'])];
+    $result = AiClient::summariseCall($owner, $ctx, $segments);
+    T::same([false, 'budget_exhausted', 'https://manage.aicountly.com/billing?tab=credits&from=pulse'], [$result['ok'], $result['code'], $result['buy_url'] ?? null],
+        'a used-up free allowance keeps its code and carries Pulse’s buy link');
+    T::same($freeUsed . ' AI credits are bought in Manage → Plans & billing → AI credits (the company owner buys them).', $result['error'],
+        'in Pulse’s own words, with where credits are bought and the midnight reload said once');
+
+    $replies = [$quota('', ['scope' => 'balance'])];
+    $result = AiClient::summariseCall($owner, $ctx, $segments);
+    T::same(
+        ['You have used your AI allowance. To carry on now, buy AI credits in Manage → Plans & billing → AI credits'
+            . ' (the company owner buys them), or wait for the reload at midnight (India time).', AiClient::BUY_CREDITS_URL],
+        [$result['error'], $result['buy_url'] ?? null],
+        'used-up credits with no words from Pulse: Voice’s own, and Manage’s credits page',
+    );
+    T::same('https://manage.aicountly.com/billing?tab=credits', AiClient::BUY_CREDITS_URL, 'the owner’s chosen buy link');
+
+    $replies = [$quota('Your AI credits have run out', ['scope' => 'something_new', 'buy_url' => 'https://manage.aicountly.com/billing?tab=credits'])];
+    $result = AiClient::summariseCall($owner, $ctx, $segments);
+    T::same('Your AI credits have run out. AI credits are bought in Manage → Plans & billing → AI credits (the company owner buys them).'
+        . ' Or wait for the reload at midnight (India time).', $result['error'], 'a buy_url alone is enough, and the reload is added when Pulse left it out');
+
+    foreach (['user', 'company', 'product', 'unknown_scope', null] as $scope) {
+        $replies = [$quota($freeUsed, $scope === null ? [] : ['scope' => $scope])];
+        $result = AiClient::summariseCall($owner, $ctx, $segments);
+        T::same([false, 'budget_exhausted', 'The daily AI allowance is used up.', false], [$result['ok'], $result['code'], $result['error'], array_key_exists('buy_url', $result)],
+            ($scope ?? 'no scope') . ': a limit credits do not lift keeps Voice’s wording, with no buy link and no admin settings');
+    }
+
     // --- Voice's own gateway key goes on EVERY call (Pulse: 2026-11-15) -------
     // PULSE_SERVICE_KEY is the key minted on Pulse for "voice". Pulse accepts a
     // user's session without it only until 2026-11-15, so it goes beside the

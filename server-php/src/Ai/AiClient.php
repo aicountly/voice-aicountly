@@ -59,6 +59,12 @@ final class AiClient
     public const FEATURE_NARRATE      = 'insight.narrate';
 
     /**
+     * Where AI credits are bought when Pulse names no page of its own: Manage → Plans & billing →
+     * AI credits. Manage opens it as its #/billing?tab=credits page.
+     */
+    public const BUY_CREDITS_URL = 'https://manage.aicountly.com/billing?tab=credits';
+
+    /**
      * Voice's prompts were written and tuned for a small, fast model, and every
      * task here is short: a three-sentence summary, a one-word intent, a
      * two-sentence note.
@@ -205,7 +211,7 @@ final class AiClient
      * Ask the model to pick from OUR intents. It never invents one.
      *
      * @param list<string> $intents
-     * @return array{ok: bool, intent: ?string, confidence: ?float, error: ?string, code: ?string, task_id: ?string}
+     * @return array{ok: bool, intent: ?string, confidence: ?float, error: ?string, code: ?string, task_id: ?string, buy_url?: string}
      */
     public static function classifyIntent(Auth $auth, Context $ctx, string $utterance, array $intents): array
     {
@@ -229,7 +235,8 @@ final class AiClient
         );
 
         if (!$result['ok']) {
-            return ['ok' => false, 'intent' => null, 'confidence' => null, 'error' => $result['error'], 'code' => $result['code'], 'task_id' => $result['task_id']];
+            return ['ok' => false, 'intent' => null, 'confidence' => null, 'error' => $result['error'], 'code' => $result['code'], 'task_id' => $result['task_id']]
+                + (isset($result['buy_url']) ? ['buy_url' => $result['buy_url']] : []);
         }
 
         $answer = strtolower(trim((string) $result['text']));
@@ -245,7 +252,7 @@ final class AiClient
      * Summarise a conversation from segments we fetched.
      *
      * @param list<array<string, mixed>> $segments
-     * @return array{ok: bool, text: ?string, error: ?string, code: ?string, task_id: ?string, model: ?string}
+     * @return array{ok: bool, text: ?string, error: ?string, code: ?string, task_id: ?string, model: ?string, buy_url?: string}
      */
     public static function summariseCall(Auth $auth, Context $ctx, array $segments): array
     {
@@ -291,7 +298,7 @@ final class AiClient
      * Prose about figures we already calculated.
      *
      * @param array<string, mixed> $grounding rows already permission-filtered
-     * @return array{ok: bool, text: ?string, error: ?string, code: ?string, task_id: ?string, model: ?string}
+     * @return array{ok: bool, text: ?string, error: ?string, code: ?string, task_id: ?string, model: ?string, buy_url?: string}
      */
     public static function narrate(Auth $auth, Context $ctx, string $task, array $grounding): array
     {
@@ -346,9 +353,10 @@ final class AiClient
     }
 
     /**
-     * One task for AI Pulse.
+     * One task for AI Pulse. When buying AI credits would let the person carry on, a failure adds
+     * `buy_url`: where they are bought (see buyCreditsAdvice()).
      *
-     * @return array{ok: bool, text: ?string, error: ?string, code: ?string, task_id: ?string, model: ?string}
+     * @return array{ok: bool, text: ?string, error: ?string, code: ?string, task_id: ?string, model: ?string, buy_url?: string}
      */
     private static function run(Auth $auth, Context $ctx, string $feature, string $system, string $input, int $maxTokens): array
     {
@@ -369,6 +377,11 @@ final class AiClient
             // Content-free on purpose: the feature and Pulse's code, never the
             // prompt, the transcript or the answer.
             error_log(sprintf('[voice-ai] %s via AI Pulse failed: %s (HTTP %d)', $feature, (string) ($res['code'] ?? 'error'), $res['status']));
+
+            $credits = self::buyCreditsAdvice($res);
+            if ($credits !== null) {
+                return self::failed($credits['message'], (string) $res['code'], $taskId) + ['buy_url' => $credits['buy_url']];
+            }
 
             return self::failed(self::message($res['code']), (string) ($res['code'] ?? 'error'), $taskId);
         }
@@ -431,6 +444,46 @@ final class AiClient
             'company_access_denied' => 'You do not have access to this company.',
             default                 => 'The AI service did not answer.',
         };
+    }
+
+    /**
+     * A `budget_exhausted` refusal the person can lift by buying AI credits: Pulse says so with
+     * `detail.scope` free (today's free allowance is used and there are no paid credits) or balance
+     * (the paid credits ran out), or by naming a `buy_url`. Pulse's own words when it sent any, with
+     * where credits are bought added when they leave it out. Null for every other refusal, and for
+     * the limits credits do not lift (a person's, a company's or a product's daily cap), which keep
+     * this product's own wording.
+     *
+     * @param array{code?: ?string, message?: ?string, detail?: array{scope?: string, buy_url?: string}} $result
+     * @return array{message: string, buy_url: string}|null
+     */
+    private static function buyCreditsAdvice(array $result): ?array
+    {
+        if (($result['code'] ?? null) !== 'budget_exhausted') {
+            return null;
+        }
+        $detail = is_array($result['detail'] ?? null) ? $result['detail'] : [];
+        $scope = is_string($detail['scope'] ?? null) ? $detail['scope'] : '';
+        $buyUrl = is_string($detail['buy_url'] ?? null) && $detail['buy_url'] !== '' ? $detail['buy_url'] : null;
+        if ($buyUrl === null && !in_array($scope, ['free', 'balance'], true)) {
+            return null;
+        }
+
+        $said = mb_substr(trim(preg_replace('/\s+/u', ' ', (string) ($result['message'] ?? '')) ?? ''), 0, 400);
+        if ($said === '') {
+            $message = 'You have used your AI allowance. To carry on now, buy AI credits in Manage → Plans & billing → AI credits'
+                . ' (the company owner buys them), or wait for the reload at midnight (India time).';
+        } else {
+            $message = preg_match('/[.!?]$/u', $said) === 1 ? $said : $said . '.';
+            if (stripos($message, 'Plans & billing') === false) {
+                $message .= ' AI credits are bought in Manage → Plans & billing → AI credits (the company owner buys them).';
+            }
+            if (stripos($message, 'midnight') === false) {
+                $message .= ' Or wait for the reload at midnight (India time).';
+            }
+        }
+
+        return ['message' => $message, 'buy_url' => $buyUrl ?? self::BUY_CREDITS_URL];
     }
 
     /** @return array{ok: false, text: null, error: string, code: string, task_id: ?string, model: null} */
