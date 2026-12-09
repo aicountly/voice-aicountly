@@ -1338,7 +1338,7 @@ T::group('25. AI runs through AI Pulse');
         T::same([], PulseAiClient::detail(['buy_url' => $url]), 'a buy_url that is ' . $case . ' is dropped');
     }
     T::same(['buy_url' => 'https://aicountly.com/credits'], PulseAiClient::detail(['buy_url' => 'https://aicountly.com/credits']), 'the apex host is a buy link');
-    foreach (['Free', 'free scope', 'free-1', str_repeat('a', 33), '', 7] as $scope) {
+    foreach (['Free', 'free scope', 'free-1', "free\n", str_repeat('a', 33), '', 7] as $scope) {
         T::same([], PulseAiClient::detail(['scope' => $scope]), 'scope ' . var_export($scope, true) . ' is dropped');
     }
     T::same(['scope' => 'balance'], PulseAiClient::detail(['scope' => 'balance']), 'a plain scope is kept');

@@ -165,7 +165,7 @@ final class PulseAiClient
         }
         $out = [];
         $scope = $raw['scope'] ?? null;
-        if (is_string($scope) && preg_match('/^[a-z_]{1,32}$/', $scope) === 1) {
+        if (is_string($scope) && preg_match('/^[a-z_]{1,32}\z/', $scope) === 1) {
             $out['scope'] = $scope;
         }
         $url = $raw['buy_url'] ?? null;
